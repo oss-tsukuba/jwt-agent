@@ -1,3 +1,14 @@
+Release note for JWT agent 1.1.2
+================================
+
+[2026.09.11]
+
+Bug fix
+* when a connection error occurs, prevent the system from crashing
+
+New feature
+* when an authentication error occurs, display details
+
 Release note for JWT agent 1.1.1
 ================================
 
