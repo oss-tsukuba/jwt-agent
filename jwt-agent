@@ -7,8 +7,7 @@ FOREGROUND=false
 MODE=start
 TIMEOUT=60
 
-CMDNAME=$(basename "$0")
-CURRENT=$(dirname "$0")
+CMDNAME=${0##*/}
 
 usage()
 {
@@ -37,14 +36,18 @@ if [ -z "$JWT_USER_PATH" ]; then
   DOWNLOAD_PATH="${DOWNLOAD_DIR}/token.jwt"
 else
   DOWNLOAD_PATH="$JWT_USER_PATH"
-  DOWNLOAD_DIR=$(dirname "$DOWNLOAD_PATH")
+  # same as $(dirname "$DOWNLOAD_PATH") without forking
+  case "$DOWNLOAD_PATH" in
+  */*) DOWNLOAD_DIR=${DOWNLOAD_PATH%/*}
+       DOWNLOAD_DIR=${DOWNLOAD_DIR:-/} ;;
+  *)   DOWNLOAD_DIR=. ;;
+  esac
 fi
 PIDFILE="$DOWNLOAD_DIR/jwt-agent.pid"
 OUTFILE="$DOWNLOAD_DIR/jwt-agent.out"
 ERRFILE="$DOWNLOAD_DIR/jwt-agent.err"
 
 umask 077
-mkdir -p "$DOWNLOAD_DIR"
 
 if [ -n "$JWT_SERVER_URL" ]; then
   URL=$JWT_SERVER_URL
@@ -86,6 +89,9 @@ esac
 
 case $MODE in
 start)
+
+  CURRENT=$(dirname "$0")
+  mkdir -p "$DOWNLOAD_DIR"
 
   if [ -z "$URL" -o -z "$ACCOUNT" ]; then
     usage
@@ -224,10 +230,16 @@ stop)
   ;;
 
 status)
-  if [ -f "$PIDFILE" ] && kill -0 $(cat "$PIDFILE") 2>/dev/null; then
-    echo "$CMDNAME (pid $(cat "$PIDFILE")) is running"
+  # avoid forking external commands to make --status fast
+  if [ -f "$PIDFILE" ]; then
+    # PIDFILE has no trailing newline, then read returns non-zero
+    pid=
+    read pid < "$PIDFILE" || :
+  fi
+  if [ -f "$PIDFILE" ] && kill -0 $pid 2>/dev/null; then
+    echo "$CMDNAME (pid $pid) is running"
   elif [ -f "$PIDFILE" ]; then
-    echo "$CMDNAME (pid $(cat "$PIDFILE")) is not running? (check $PIDFILE)"
+    echo "$CMDNAME (pid $pid) is not running? (check $PIDFILE)"
     exit 1
   else
     echo "$CMDNAME is stopped (no $PIDFILE)"
