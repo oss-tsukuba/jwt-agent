@@ -46,6 +46,8 @@ Bug fix
 * the timeout is not checked whether it is a number or not
 * JWT servers in the JWT_SERVER_URL environment variable are used even
   when the -s option is specified
+* the reason is not displayed when jwt-agent fails to start, and
+  neither the standard output nor the standard error is a terminal
 * line breaks and option names in the manual page
 
 Release note for JWT agent 1.1.2

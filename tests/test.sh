@@ -94,6 +94,7 @@ check "start" start good
 unset PASS
 check "passphrase is passed as it is" \
   grep -q -F 'pass=pa+ss%5Cw&user=user' "$log"
+check "message of jwt-agent-core is displayed" grep -q 'Output JWT to' "$out"
 check "JWT is stored" test -s "$D/token.jwt"
 check "status of a running agent" running
 old=$(pid)
@@ -149,6 +150,13 @@ for mode in nodot noexp empty big error redirect; do
   check "$mode: status" not running
 done
 check "redirect is not followed" not grep -q redirected "$log"
+newdir
+echo pass | "$agent" --allow-http -t 5 -l user -s http://127.0.0.1:1/ \
+  >"$out" 2>&1
+check "start fails when the JWT server is down" not running
+check "reason of the failure is displayed" grep -q 'error:' "$out"
+check "output files are removed" \
+  not test -e "$D/jwt-agent.out.new" -o -e "$D/jwt-agent.err.new"
 
 # PID file
 newdir
