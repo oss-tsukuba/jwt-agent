@@ -1,3 +1,43 @@
+Release note for JWT agent 1.2.0
+================================
+
+[2026.12.4]
+
+New feature
+* --allow-http option to allow http:// for the URL of a JWT server
+
+Updated feature
+* the URL of a JWT server should start with https:// unless the
+  --allow-http option is specified, not to send the passphrase in
+  clear text
+* the directory to store the JWT should be owned by the user, and
+  should not be writable by group or others.  A symbolic link is not
+  allowed
+* do not follow HTTP redirects not to send the passphrase to another
+  server
+* pass the passphrase as it is, even if it includes spaces or
+  backslashes
+* limit the interval to refresh the JWT between 10 seconds and one day
+* do not allow other processes to read the memory that includes the
+  passphrase, and do not dump core
+* limit the size of the JWT up to 1 MiB
+* hide the password in the URL of a JWT server in error messages
+* do not leave a copy of the old JWT (token.jwt.bak)
+* jwt-agent --status is faster
+
+Bug fix
+* the JWT can be stolen, or a file can be overwritten by another user
+  who creates the directory to store the JWT in advance
+* an unrelated process is killed when the process ID in the PID file
+  is reused
+* JWT servers are flooded with requests when the JWT is already
+  expired
+* an invalid token is stored, and jwt-agent-core panics
+* an interrupt at the passphrase prompt does not stop jwt-agent
+* pathname patterns in the URL of a JWT server are expanded
+* error status of a JWT server is not displayed
+* line breaks and option names in the manual page
+
 Release note for JWT agent 1.1.2
 ================================
 
