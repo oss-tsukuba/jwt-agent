@@ -190,6 +190,19 @@ newdir
 check "missing argument of an option" grep -q 'requires an argument' "$out"
 "$agent" -t abc -l user -s "$U/good" >"$out" 2>&1 </dev/null
 check "invalid timeout" grep -q 'invalid timeout' "$out"
+newdir
+: >"$log"
+echo pass | JWT_SERVER_URL="$U/error" "$agent" --allow-http -t 5 -l user \
+  -s "$U/good" >"$out" 2>&1
+check "-s takes precedence over JWT_SERVER_URL" not grep -q '^/error' "$log"
+check "start with -s and JWT_SERVER_URL" running
+"$agent" --stop >/dev/null
+: >"$log"
+echo pass | JWT_SERVER_URL="$U/error $U/good" "$agent" --allow-http -t 5 \
+  -l user >"$out" 2>&1
+check "multiple URLs in JWT_SERVER_URL" grep -q '^/error' "$log"
+check "start with JWT_SERVER_URL" running
+"$agent" --stop >/dev/null
 mkdir "$work/bin"
 ln -s "$agent" "$work/bin/jwt-agent"
 echo pass | PATH=$top:$PATH "$work/bin/jwt-agent" --allow-http -t 5 -l user \

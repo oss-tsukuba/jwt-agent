@@ -11,7 +11,7 @@ CMDNAME=${0##*/}
 
 usage()
 {
-  echo >&2 "Usage: $CMDNAME [-s URL] [-l USER] [-f] [-t TIMEOUT] [--allow-http]"
+  echo >&2 "Usage: $CMDNAME [-s URL] ... [-l USER] [-f] [-t TIMEOUT] [--allow-http]"
   echo >&2 "       $CMDNAME --status"
   echo >&2 "       $CMDNAME --stop [-t TIMEOUT]"
   echo >&2 "       $CMDNAME --version"
@@ -91,13 +91,8 @@ ERRFILE="$DOWNLOAD_DIR/jwt-agent.err"
 
 umask 077
 
-if [ -n "$JWT_SERVER_URL" ]; then
-  URL=$JWT_SERVER_URL
-fi
-
-if [ -n "$LOGNAME" ]; then
-  ACCOUNT=$LOGNAME
-fi
+URL=
+ACCOUNT=$LOGNAME
 
 while getopts ":s:l:p:ft:-:" OPT
 do
@@ -141,6 +136,14 @@ esac
 case $MODE in
 start)
 
+  # remove the first space.  do not use $(echo $URL) since it expands
+  # pathname patterns such as "?" in the URL
+  URL=${URL# }
+  # the -s option takes precedence over JWT_SERVER_URL
+  if [ -z "$URL" ]; then
+    URL=$JWT_SERVER_URL
+  fi
+
   if [ -z "$URL" -o -z "$ACCOUNT" ]; then
     usage
   fi
@@ -158,10 +161,6 @@ start)
 
   mkdir -p "$DOWNLOAD_DIR" || exit 1
   check_download_dir || exit 1
-
-# remove the first space.  do not use $(echo $URL) since it expands
-# pathname patterns such as "?" in the URL
-  URL=${URL# }
 
   if [ -t 0 ]; then
     printf "Passphrase: "
