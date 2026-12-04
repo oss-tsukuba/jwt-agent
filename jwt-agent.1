@@ -22,9 +22,19 @@ jwt-agent - Obtain and keep refreshing a JSON Web Token
 .SH SYNOPSIS
 .PP
 \f[B]jwt-agent\f[R] [-s \f[I]URL\f[R]] \&...
-[-l \f[I]user\f[R]] [-f] [-t \f[I]timeout\f[R]] \f[B]jwt-agent\f[R]
-\[en]status \f[B]jwt-agent\f[R] \[en]stop [-t \f[I]timeout\f[R]]
-\f[B]jwt-agent\f[R] \[en]version
+[-l \f[I]user\f[R]] [-f] [-t \f[I]timeout\f[R]] [--allow-http]
+.PD 0
+.P
+.PD
+\f[B]jwt-agent\f[R] --status
+.PD 0
+.P
+.PD
+\f[B]jwt-agent\f[R] --stop [-t \f[I]timeout\f[R]]
+.PD 0
+.P
+.PD
+\f[B]jwt-agent\f[R] --version
 .SH DESCRIPTION
 .PP
 \f[B]jwt-agent\f[R] obtains a JSON Web Token (JWT) from a JWT
@@ -44,6 +54,8 @@ error happens.
 .PP
 By default, the jwt-agent stores a JWT at /tmp/jwt_user_u$UID/token.jwt,
 which can be changed by JWT_USER_PATH environment variable.
+The directory to store the JWT should be owned by the user, and should
+not be writable by others.
 .PP
 When multiple -s options are specified, the jwt-agent attempts to
 retrieve the JWT in order if the server is not working.
@@ -52,7 +64,9 @@ Also, the jwt-agent exits if all URLs are not working.
 .SH OPTIONS
 .TP
 -s \f[I]URL\f[R]
-specifies the URL of a JWT server
+specifies the URL of a JWT server.
+It should start with https:// unless the --allow-http option is
+specified.
 .TP
 -l \f[I]user\f[R]
 specifies a user name
@@ -64,13 +78,17 @@ executes in the foreground not in the background
 specifies the timeout in seconds.
 Default is 60 seconds.
 .TP
-\[en]status
+--allow-http
+allows the URL of a JWT server that starts with http://.
+This is insecure since the passphrase is sent in clear text.
+.TP
+--status
 checks the running status of the jwt-agent
 .TP
-\[en]stop
+--stop
 stops the jwt-agent execution
 .TP
-\[en]version
+--version
 displays the version number
 .SH ENVIRONMENT
 .TP

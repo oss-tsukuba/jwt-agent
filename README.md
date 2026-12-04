@@ -7,7 +7,7 @@ the -f option is specified.
 
 ## Usage
 ```
-Usage: jwt-agent [-s URL] ... [-l user] [-f] [-t timeout]
+Usage: jwt-agent [-s URL] ... [-l user] [-f] [-t timeout] [--allow-http]
        jwt-agent --status
        jwt-agent --stop [-t timeout]
        jwt-agent --version
@@ -24,7 +24,12 @@ it is explicitly stopped, or some error happens.
 
 By default, the jwt-agent stores a JWT at
 `/tmp/jwt_user_u$UID/token.jwt`, which can be changed by
-`JWT_USER_PATH` environment variable.
+`JWT_USER_PATH` environment variable.  The directory to store the JWT
+should be owned by the user, and should not be writable by others.
+
+The URL of a JWT server should start with https://.  The --allow-http
+option allows http://, but it is insecure since the passphrase is sent
+in clear text.
 
 When multiple -s options are specified, the jwt-agent attempts to
 retrieve the JWT in order if the server is not working.

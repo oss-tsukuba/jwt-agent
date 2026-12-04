@@ -13,6 +13,7 @@ import (
   "os"
   "strconv"
   "strings"
+  "syscall"
   "time"
   "encoding/json"
   "os/user"
@@ -26,15 +27,62 @@ var (
   server     = flag.String("s", "", "JWT Server URL")
   lock       = flag.String("lock", "jwt-agent.pid", "Process ID")
   userId     = flag.String("l", "", "User Name")
+  allowHttp  = flag.Bool("allow-http", false, "allow http:// URL (insecure)")
   uid        string
   dir        string
   servers     []string
   basename   = "token.jwt"
 )
 
-func init() {
-  var oldPid string
+const (
+  // maximum size of a JWT in bytes
+  maxTokenSize = 1024 * 1024
+  // minimum interval to refresh a JWT in seconds
+  minInterval = 10
+)
 
+func fatal(msg string) {
+  fmt.Fprintln(os.Stderr, msg)
+  log.Fatalln(msg)
+}
+
+// the directory should be owned by the user, and should not be
+// writable by others.  otherwise, others can steal the JWT, or can
+// make this program overwrite files or kill processes
+func checkDir(dir string) error {
+  fi, err := os.Lstat(dir)
+  if err != nil {
+    return err
+  }
+  if !fi.IsDir() {
+    return fmt.Errorf("%s: not a directory", dir)
+  }
+  st, ok := fi.Sys().(*syscall.Stat_t)
+  if !ok || int(st.Uid) != os.Geteuid() {
+    return fmt.Errorf("%s: not owned by you", dir)
+  }
+  if fi.Mode().Perm() & 022 != 0 {
+    return fmt.Errorf("%s: writable by group or others", dir)
+  }
+  return nil
+}
+
+// check whether the process is jwt-agent-core or not, since the
+// process ID may be reused by an unrelated process
+func isAgent(pid int) bool {
+  self, err := os.ReadFile("/proc/self/comm")
+  if err != nil {
+    // no procfs, cannot check
+    return true
+  }
+  comm, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/comm")
+  if err != nil {
+    return false
+  }
+  return string(comm) == string(self)
+}
+
+func setup() {
   cuser, err := user.Current()
   if err != nil {
      log.Fatalln(err)
@@ -52,8 +100,8 @@ func init() {
     dir = "/tmp/jwt_user_u" + uid
   }
 
-  if _, err := os.Stat(dir); os.IsNotExist(err) {
-    os.Mkdir(dir, 0755)
+  if _, err := os.Lstat(dir); os.IsNotExist(err) {
+    os.Mkdir(dir, 0700)
   }
 
   lockFile := dir + "/" + *lock;
@@ -66,37 +114,37 @@ func init() {
     log.SetOutput(ioutil.Discard)
   }
 
-  fp, err := os.Open(lockFile)
-  if err == nil {
-    defer fp.Close()
-    scanner := bufio.NewScanner(fp)
-    for scanner.Scan() {
-      oldPid = scanner.Text()
-    }
-
-    targetPid, err := strconv.Atoi(oldPid)
-    process, err := os.FindProcess(targetPid)
-    if err == nil {
-      err = process.Kill()
-      if err != nil {
-         log.Println(err)
-      }
-    }
+  err = checkDir(dir)
+  if err != nil {
+    fatal(err.Error())
   }
 
   pid := os.Getpid()
 
-  file, err := os.OpenFile(lockFile, os.O_WRONLY | os.O_CREATE | os.O_TRUNC, 0600)
+  oldPid, err := os.ReadFile(lockFile)
+  if err == nil {
+    targetPid, err := strconv.Atoi(strings.TrimSpace(string(oldPid)))
+    if err == nil && targetPid > 0 && targetPid != pid && isAgent(targetPid) {
+      process, err := os.FindProcess(targetPid)
+      if err == nil {
+        err = process.Kill()
+        if err != nil {
+           log.Println(err)
+        }
+      }
+    }
+  }
+
+  file, err := os.OpenFile(lockFile, os.O_WRONLY | os.O_CREATE | os.O_TRUNC |
+    syscall.O_NOFOLLOW, 0600)
   if err != nil {
-    log.Fatalln(err)
-    panic(err)
+    fatal(err.Error())
   }
   defer file.Close()
 
   _, err = file.WriteString(strconv.Itoa(pid))
   if err != nil {
-    log.Fatalln(err)
-    panic(err)
+    fatal(err.Error())
   }
 }
 
@@ -111,9 +159,11 @@ func new_servers(ss []string, pos int) []string {
   return append(org2, org1...)
 }
 
-func getToken(userId string, passphrase string, initial bool) (string, error) {
+// obtain a JWT, store it, and return the interval in seconds to refresh it
+func getToken(userId string, passphrase string, initial bool) (int64, error) {
   var new_ss []string
   var lastErr error
+  var body []byte
 
   values := url.Values{}
   values.Set("user", userId)
@@ -121,9 +171,12 @@ func getToken(userId string, passphrase string, initial bool) (string, error) {
 
   client := &http.Client{
     Timeout: 10 * time.Second,
+    // do not follow redirects not to send the passphrase to another server
+    CheckRedirect: func(req *http.Request, via []*http.Request) error {
+      return http.ErrUseLastResponse
+    },
   }
 
-  var resp *http.Response
   sec := 1
 
   for {
@@ -138,30 +191,42 @@ func getToken(userId string, passphrase string, initial bool) (string, error) {
         strings.NewReader(values.Encode()),
       )
       if err != nil {
-        return "", err
+        return 0, err
       }
 
       req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-      resp, err = client.Do(req)
+      resp, err := client.Do(req)
 
       if err != nil {
         lastErr = err
         log.Println(err)
-		continue;
+        continue
       }
-      defer resp.Body.Close()
 
-      if err == nil && resp.StatusCode == 200 {
-        new_ss = new_servers(servers, i)
-        all_err = false
-        break
+      if resp.StatusCode != 200 {
+        resp.Body.Close()
+        lastErr = fmt.Errorf("%s: %s", endpoint, resp.Status)
+        log.Println(lastErr)
+        continue
       }
+
+      body, err = io.ReadAll(io.LimitReader(resp.Body, maxTokenSize + 1))
+      resp.Body.Close()
+      if err != nil {
+        lastErr = err
+        log.Println(err)
+        continue
+      }
+
+      new_ss = new_servers(servers, i)
+      all_err = false
+      break
     }
 
     if all_err {
       if initial {
-        return "", fmt.Errorf("%s, error: %w", *server, lastErr)
+        return 0, fmt.Errorf("%s, error: %w", *server, lastErr)
       } else {
         log.Printf("retry after %d seconds\n", sec)
 
@@ -179,66 +244,77 @@ func getToken(userId string, passphrase string, initial bool) (string, error) {
     break
   }
 
-  body, _ := io.ReadAll(resp.Body)
+  if len(body) > maxTokenSize {
+    return 0, fmt.Errorf("jwt-agent, too large JWT")
+  }
+
   token := string(body)
 
   if token == "" {
-    return "", fmt.Errorf("jwt-agent, Authentication error (exited)")
+    return 0, fmt.Errorf("jwt-agent, Authentication error (exited)")
   }
 
-  tmpname := "token.tmp"
-  filepath := dir + "/" + tmpname
-  file, err := os.OpenFile(filepath, os.O_WRONLY | os.O_CREATE | os.O_TRUNC, 0600)
+  // do not store an invalid token
+  limit, err := parseToken(token)
   if err != nil {
-      return "", err
+    return 0, fmt.Errorf("Invalid Token: %w", err)
   }
-  defer file.Close()
+
+  // create a new file not to follow a symbolic link, and not to
+  // reuse a file prepared by others
+  file, err := os.CreateTemp(dir, "token.tmp.*")
+  if err != nil {
+      return 0, err
+  }
+  tmpname := file.Name()
   _, err = file.WriteString(token)
-  if err != nil {
-      return "", err
+  if err == nil {
+    err = file.Close()
+  } else {
+    file.Close()
   }
-
-  err = os.Rename(dir + "/" + tmpname, dir + "/" + basename)
+  if err == nil {
+    err = os.Rename(tmpname, dir + "/" + basename)
+  }
   if err != nil {
-      return "", err
+      os.Remove(tmpname)
+      return 0, err
   }
 
   if initial {
     fmt.Printf("Output JWT to %s\n", dir + "/" + basename)
   }
 
-  return token, nil
+  return limit, nil
 }
 
+// return the interval in seconds to refresh the JWT
 func parseToken(tokenString string) (int64, error) {
-  header := strings.Split (tokenString,".")
-  str_payload := strings.Replace(header[1],"-","+",-1)
-  str_sig := strings.Replace(str_payload,"_","/",-1)
+  parts := strings.Split(tokenString, ".")
+  if len(parts) != 3 {
+    return 0, fmt.Errorf("not a JWT")
+  }
 
-  llx := len(str_sig)
-  nnx := ((4 - llx % 4) % 4)
-  ssx := strings.Repeat("=" , nnx)
-  str := strings.Join([]string{str_sig, ssx}, "")
-  bytes, err :=  b64.StdEncoding.DecodeString(str)
+  payload, err := b64.RawURLEncoding.DecodeString(
+    strings.TrimRight(parts[1], "="))
   if err != nil {
     return 0, err
   }
 
-  uEnc := b64.URLEncoding.EncodeToString([]byte(bytes))
-  decode, _ := b64.URLEncoding.DecodeString(uEnc)
-
-  var decode_data interface{}
-
-  if err = json.Unmarshal(decode, &decode_data); err != nil {
-   return 0, err
+  var claims struct {
+    Exp *float64 `json:"exp"`
   }
 
-  data := decode_data.(map[string]interface{})
-  exp := data["exp"].(float64)
+  if err = json.Unmarshal(payload, &claims); err != nil {
+    return 0, err
+  }
+  if claims.Exp == nil {
+    return 0, fmt.Errorf("no exp claim")
+  }
 
   now := time.Now().Unix()
 
-  limit := (exp - float64(now)) * 0.8
+  limit := (*claims.Exp - float64(now)) * 0.8
 
   return int64(limit), nil
 }
@@ -247,30 +323,43 @@ func main() {
   flag.Parse()
 
   if (*server == "" || *userId == "") {
-    fmt.Println("Usage: jwt-agent-core -s {URL} -l {USER}")
+    fmt.Println("Usage: jwt-agent-core [-allow-http] -s {URL} -l {USER}")
     return
   }
 
-  var passphrase string
-  fmt.Scan(&passphrase)
+  servers = strings.Fields(*server)
+
+  // do not send the passphrase in clear text
+  for _, s := range servers {
+    u, err := url.Parse(s)
+    if err != nil || u.Host == "" ||
+       (u.Scheme != "https" && !(u.Scheme == "http" && *allowHttp)) {
+      fmt.Fprintln(os.Stderr, s + ": URL should start with https://" +
+        " (--allow-http allows http://, but it is insecure)")
+      os.Exit(1)
+    }
+  }
+
+  setup()
+
+  // the passphrase may include spaces
+  line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+  passphrase := strings.TrimSpace(line)
 
   initial := true
-  servers = strings.Split(*server, " ")
 
   for {
-    token, err := getToken(*userId, passphrase, initial)
+    limit, err := getToken(*userId, passphrase, initial)
     if err != nil {
-      fmt.Fprintln(os.Stderr, *userId + ": " + err.Error())
-      log.Fatalln(*userId + ": " + err.Error())
-      panic(err)
+      fatal(*userId + ": " + err.Error())
     }
 
-    limit, err := parseToken(token)
-    if err != nil {
-      fmt.Fprintln(os.Stderr, "Invalid Token")
-      log.Fatal(*userId + ": Invalid Token")
-      log.Fatalln(err)
-      panic(err)
+    // do not flood the servers with requests when the JWT expires
+    // very soon or already expired
+    if limit < minInterval {
+      log.Printf("too short lifetime of JWT, retry after %d seconds\n",
+        minInterval)
+      limit = minInterval
     }
 
     initial = false

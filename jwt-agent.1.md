@@ -8,10 +8,10 @@ jwt-agent - Obtain and keep refreshing a JSON Web Token
 
 # SYNOPSIS
 
-**jwt-agent** [-s _URL_] ... [-l _user_] [-f] [-t _timeout_]
-**jwt-agent** --status
-**jwt-agent** --stop [-t _timeout_]
-**jwt-agent** --version
+| **jwt-agent** [-s _URL_] ... [-l _user_] [-f] [-t _timeout_] [\--allow-http]
+| **jwt-agent** \--status
+| **jwt-agent** \--stop [-t _timeout_]
+| **jwt-agent** \--version
 
 # DESCRIPTION
 
@@ -29,7 +29,8 @@ it is explicitly shut down, or some error happens.
 
 By default, the jwt-agent stores a JWT at
 /tmp/jwt_user_u$UID/token.jwt, which can be changed by JWT_USER_PATH
-environment variable.
+environment variable.  The directory to store the JWT should be owned
+by the user, and should not be writable by others.
 
 When multiple -s options are specified, the jwt-agent attempts to
 retrieve the JWT in order if the server is not working.
@@ -39,7 +40,8 @@ Also, the jwt-agent exits if all URLs are not working.
 # OPTIONS
 
 -s _URL_
-: specifies the URL of a JWT server
+: specifies the URL of a JWT server.  It should start with https://
+unless the \--allow-http option is specified.
 
 -l _user_
 : specifies a user name
@@ -50,13 +52,17 @@ Also, the jwt-agent exits if all URLs are not working.
 -t _timeout_
 : specifies the timeout in seconds.  Default is 60 seconds.
 
---status
+\--allow-http
+: allows the URL of a JWT server that starts with http://.  This is
+insecure since the passphrase is sent in clear text.
+
+\--status
 : checks the running status of the jwt-agent
 
---stop
+\--stop
 : stops the jwt-agent execution
 
---version
+\--version
 : displays the version number
 
 # ENVIRONMENT
