@@ -1,5 +1,5 @@
 Name: jwt-agent
-Version: 1.1.2
+Version: 1.2.0
 Release: 1%{?dist}
 Summary: Agent Program for jwt-server
 License: BSD

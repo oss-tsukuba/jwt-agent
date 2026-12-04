@@ -1,6 +1,6 @@
 #!/bin/sh
 
-VERSION=1.1.2
+VERSION=1.2.0
 FOREGROUND=false
 MODE=start
 TIMEOUT=60
