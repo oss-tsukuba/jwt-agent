@@ -8,13 +8,14 @@ BINDIR=$(PREFIX)/bin
 MANDIR=$(PREFIX)/man
 
 PROGRAM=jwt-agent-core
+SRCS=$(PROGRAM).go dumpable_linux.go dumpable_other.go
 
 MAN=jwt-agent.1
 
 all: $(PROGRAM) $(MAN)
 
-$(PROGRAM): $(PROGRAM).go
-	go build $(PROGRAM).go
+$(PROGRAM): $(SRCS)
+	go build -o $(PROGRAM)
 
 install:
 	@$(MKDIR_P) $(DESTDIR)$(BINDIR)

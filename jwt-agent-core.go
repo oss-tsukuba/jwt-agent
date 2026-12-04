@@ -37,9 +37,19 @@ var (
 const (
   // maximum size of a JWT in bytes
   maxTokenSize = 1024 * 1024
-  // minimum interval to refresh a JWT in seconds
+  // minimum and maximum interval to refresh a JWT in seconds
   minInterval = 10
+  maxInterval = 24 * 60 * 60
 )
+
+// hide the password in the URL not to display it
+func redact(s string) string {
+  u, err := url.Parse(s)
+  if err != nil {
+    return "(invalid URL)"
+  }
+  return u.Redacted()
+}
 
 func fatal(msg string) {
   fmt.Fprintln(os.Stderr, msg)
@@ -206,7 +216,7 @@ func getToken(userId string, passphrase string, initial bool) (int64, error) {
 
       if resp.StatusCode != 200 {
         resp.Body.Close()
-        lastErr = fmt.Errorf("%s: %s", endpoint, resp.Status)
+        lastErr = fmt.Errorf("%s: %s", redact(endpoint), resp.Status)
         log.Println(lastErr)
         continue
       }
@@ -226,7 +236,11 @@ func getToken(userId string, passphrase string, initial bool) (int64, error) {
 
     if all_err {
       if initial {
-        return 0, fmt.Errorf("%s, error: %w", *server, lastErr)
+        var names []string
+        for _, s := range servers {
+          names = append(names, redact(s))
+        }
+        return 0, fmt.Errorf("%s, error: %w", strings.Join(names, " "), lastErr)
       } else {
         log.Printf("retry after %d seconds\n", sec)
 
@@ -316,6 +330,14 @@ func parseToken(tokenString string) (int64, error) {
 
   limit := (*claims.Exp - float64(now)) * 0.8
 
+  // limit the range not to overflow.  otherwise, the servers are
+  // flooded with requests
+  if limit > maxInterval {
+    limit = maxInterval
+  } else if !(limit >= 0) {
+    limit = 0
+  }
+
   return int64(limit), nil
 }
 
@@ -334,13 +356,18 @@ func main() {
     u, err := url.Parse(s)
     if err != nil || u.Host == "" ||
        (u.Scheme != "https" && !(u.Scheme == "http" && *allowHttp)) {
-      fmt.Fprintln(os.Stderr, s + ": URL should start with https://" +
+      fmt.Fprintln(os.Stderr, redact(s) + ": URL should start with https://" +
         " (--allow-http allows http://, but it is insecure)")
       os.Exit(1)
     }
   }
 
   setup()
+
+  err := protectMemory()
+  if err != nil {
+    log.Println(err)
+  }
 
   // the passphrase may include spaces
   line, _ := bufio.NewReader(os.Stdin).ReadString('\n')

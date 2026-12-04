@@ -143,15 +143,18 @@ start)
     usage
   fi
 
-# remove the first space
-  URL=$(echo $URL)
+# remove the first space.  do not use $(echo $URL) since it expands
+# pathname patterns such as "?" in the URL
+  URL=${URL# }
 
   if [ -t 0 ]; then
     printf "Passphrase: "
-    trap "stty echo" HUP INT QUIT TERM
+    # do not continue with an empty passphrase when interrupted
+    trap "stty echo; echo; exit 1" HUP INT QUIT TERM
     stty -echo
     read -r PASS
     stty echo
+    trap - HUP INT QUIT TERM
 
     echo
   else
