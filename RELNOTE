@@ -24,6 +24,7 @@ Updated feature
 * hide the password in the URL of a JWT server in error messages
 * do not leave a copy of the old JWT (token.jwt.bak)
 * jwt-agent --status is faster
+* make check to test jwt-agent using a dummy JWT server
 
 Bug fix
 * the JWT can be stolen, or a file can be overwritten by another user
@@ -36,6 +37,13 @@ Bug fix
 * an interrupt at the passphrase prompt does not stop jwt-agent
 * pathname patterns in the URL of a JWT server are expanded
 * error status of a JWT server is not displayed
+* the JWT is not refreshed in time after the system is resumed from
+  suspend
+* the PID file is left when jwt-agent fails to start, and jwt-agent
+  --stop does not remove it
+* an empty passphrase is sent to JWT servers
+* jwt-agent does not work when it is executed via a symbolic link
+* the timeout is not checked whether it is a number or not
 * line breaks and option names in the manual page
 
 Release note for JWT agent 1.1.2

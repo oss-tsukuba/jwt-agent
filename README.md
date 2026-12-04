@@ -50,3 +50,9 @@ jwt-agent-core is written in Go.  Go 1.18 or later is required.
     % sudo make PREFIX=/usr/local install
 
 The default `PREFIX` is /usr.
+
+## How to test
+
+    % make check
+
+It tests jwt-agent using a dummy JWT server.  python3 is required.

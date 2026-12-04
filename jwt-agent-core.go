@@ -5,7 +5,6 @@ import (
   "flag"
   "fmt"
   "io"
-  "io/ioutil"
   "log"
   "log/syslog"
   "net/http"
@@ -30,6 +29,7 @@ var (
   allowHttp  = flag.Bool("allow-http", false, "allow http:// URL (insecure)")
   uid        string
   dir        string
+  lockFile   string
   servers     []string
   basename   = "token.jwt"
 )
@@ -40,6 +40,8 @@ const (
   // minimum and maximum interval to refresh a JWT in seconds
   minInterval = 10
   maxInterval = 24 * 60 * 60
+  // interval to check the clock while sleeping
+  checkInterval = 60 * time.Second
 )
 
 // hide the password in the URL not to display it
@@ -92,11 +94,52 @@ func isAgent(pid int) bool {
   return string(comm) == string(self)
 }
 
+func setupLog() {
+  logger, err := syslog.New(syslog.LOG_INFO, "jwt-agent")
+  if err == nil {
+    log.SetOutput(logger)
+  } else {
+    fmt.Fprintln(os.Stderr, "syslog disabled, error messages will be abandoned")
+    log.SetOutput(io.Discard)
+  }
+}
+
+// remove the PID file if it is mine
+func removePidFile() {
+  pid, err := os.ReadFile(lockFile)
+  if err == nil && strings.TrimSpace(string(pid)) == strconv.Itoa(os.Getpid()) {
+    os.Remove(lockFile)
+  }
+}
+
+// sleep for the specified seconds.  time.Sleep() does not count the
+// time while the system is suspended.  check the clock periodically
+// not to leave the JWT expired after the system is resumed
+func sleepSeconds(sec int64) {
+  d := time.Duration(sec) * time.Second
+  // Round(0) strips the monotonic clock reading to use the wall clock
+  deadline := time.Now().Round(0).Add(d)
+  for {
+    remaining := time.Until(deadline)
+    if remaining <= 0 {
+      return
+    }
+    if remaining > d {
+      // the clock is set back
+      deadline = time.Now().Round(0).Add(d)
+      remaining = d
+    }
+    if remaining > checkInterval {
+      remaining = checkInterval
+    }
+    time.Sleep(remaining)
+  }
+}
+
 func setup() {
   cuser, err := user.Current()
   if err != nil {
-     log.Fatalln(err)
-     panic(err)
+    fatal(err.Error())
   }
 
   uid = cuser.Uid
@@ -114,15 +157,7 @@ func setup() {
     os.Mkdir(dir, 0700)
   }
 
-  lockFile := dir + "/" + *lock;
-
-  logger, err := syslog.New(syslog.LOG_INFO, "jwt-agent")
-  if err == nil {
-    log.SetOutput(logger)
-  } else {
-    fmt.Fprintln(os.Stderr, "syslog disabled, error messages will be abandoned")
-    log.SetOutput(ioutil.Discard)
-  }
+  lockFile = dir + "/" + *lock
 
   err = checkDir(dir)
   if err != nil {
@@ -345,8 +380,9 @@ func main() {
   flag.Parse()
 
   if (*server == "" || *userId == "") {
-    fmt.Println("Usage: jwt-agent-core [-allow-http] -s {URL} -l {USER}")
-    return
+    fmt.Fprintln(os.Stderr,
+      "Usage: jwt-agent-core [-allow-http] -s {URL} -l {USER}")
+    os.Exit(2)
   }
 
   servers = strings.Fields(*server)
@@ -362,7 +398,7 @@ func main() {
     }
   }
 
-  setup()
+  setupLog()
 
   err := protectMemory()
   if err != nil {
@@ -373,11 +409,19 @@ func main() {
   line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
   passphrase := strings.TrimSpace(line)
 
+  // check it before killing the running jwt-agent-core in setup()
+  if passphrase == "" {
+    fatal(*userId + ": empty passphrase")
+  }
+
+  setup()
+
   initial := true
 
   for {
     limit, err := getToken(*userId, passphrase, initial)
     if err != nil {
+      removePidFile()
       fatal(*userId + ": " + err.Error())
     }
 
@@ -390,6 +434,6 @@ func main() {
     }
 
     initial = false
-    time.Sleep(time.Duration(limit) * time.Second)
+    sleepSeconds(limit)
   }
 }

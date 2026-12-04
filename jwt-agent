@@ -1,8 +1,6 @@
 #!/bin/sh
 
 VERSION=1.1.2
-CURL=curl
-PORT=443
 FOREGROUND=false
 MODE=start
 TIMEOUT=60
@@ -107,7 +105,7 @@ do
   case "-$OPT" in
   -s) URL=$URL" ""$OPTARG" ;;
   -l) ACCOUNT="$OPTARG" ;;
-  -p) PORT="$OPTARG" ;;
+  -p) : ;; # not used.  accepted for backward compatibility
   -f) FOREGROUND=true ;;
   -t) TIMEOUT="$OPTARG" ;;
   --allow-http) ALLOW_HTTP=-allow-http ;;
@@ -118,6 +116,9 @@ do
     exit 0 ;;
   '-?')
     echo >&2 "${CMDNAME}: unknown option -$OPTARG"
+    usage;;
+  '-:')
+    echo >&2 "${CMDNAME}: option -$OPTARG requires an argument"
     usage;;
   *)
     echo >&2 "${CMDNAME}: unknown option -$OPT"
@@ -131,17 +132,32 @@ case $# in
   echo >&2 "${CMDNAME}: unused arguments: $*"
   usage;;
 esac
+case $TIMEOUT in
+''|*[!0-9]*)
+  echo >&2 "${CMDNAME}: invalid timeout: $TIMEOUT"
+  usage;;
+esac
 
 case $MODE in
 start)
 
-  CURRENT=$(dirname "$0")
-  mkdir -p "$DOWNLOAD_DIR" || exit 1
-  check_download_dir || exit 1
-
   if [ -z "$URL" -o -z "$ACCOUNT" ]; then
     usage
   fi
+
+  # jwt-agent-core should be in the same directory.  if not, for
+  # example, when this command is executed via a symbolic link,
+  # search it in $PATH
+  CORE_PATH=$(dirname "$0")/$CORE
+  if [ ! -x "$CORE_PATH" ]; then
+    CORE_PATH=$(command -v "$CORE") || {
+      echo >&2 "$CMDNAME: $CORE: not found"
+      exit 1
+    }
+  fi
+
+  mkdir -p "$DOWNLOAD_DIR" || exit 1
+  check_download_dir || exit 1
 
 # remove the first space.  do not use $(echo $URL) since it expands
 # pathname patterns such as "?" in the URL
@@ -160,10 +176,14 @@ start)
   else
     read -r PASS
   fi
+  if [ -z "$PASS" ]; then
+    echo >&2 "$CMDNAME: empty passphrase"
+    exit 1
+  fi
 
   if $FOREGROUND; then
     printf '%s\n' "$PASS" |
-    "$CURRENT/$CORE" $ALLOW_HTTP -s "$URL" -l "$ACCOUNT"
+    "$CORE_PATH" $ALLOW_HTTP -s "$URL" -l "$ACCOUNT"
   else # background
 
     # create a marker file ($OLD_JWT) to see whether jwt-agent started or not
@@ -197,18 +217,18 @@ start)
       interactive=true
 
       printf '%s\n' "$PASS" |
-        "$CURRENT/$CORE" $ALLOW_HTTP -s "$URL" -l "$ACCOUNT" &
+        "$CORE_PATH" $ALLOW_HTTP -s "$URL" -l "$ACCOUNT" &
       pid=$!
     else
       interactive=false
 
-      out_pid=0
-      err_pid=0
-      trap 'rm -f "${OUTFILE}.new" "${ERRFILE}.new";
-        kill $out_pid $err_pid; exit $exit_status' 0 1 2 15
+      out_pid=
+      err_pid=
+      trap 'trap - 0 1 2 15; rm -f "${OUTFILE}.new" "${ERRFILE}.new";
+        kill $out_pid $err_pid 2>/dev/null; exit $exit_status' 0 1 2 15
 
       printf '%s\n' "$PASS" |
-        "$CURRENT/$CORE" $ALLOW_HTTP -s "$URL" -l "$ACCOUNT" \
+        "$CORE_PATH" $ALLOW_HTTP -s "$URL" -l "$ACCOUNT" \
         >"${OUTFILE}.new" 2>"${ERRFILE}.new" &
       pid=$!
       tail -f "${OUTFILE}.new" &
@@ -278,7 +298,9 @@ stop)
       rm -f "$PIDFILE"
       echo "$CMDNAME (pid $pid) stopped"
     else
-      echo "$CMDNAME (pid $pid) is not running? (check $PIDFILE)"
+      # remove the stale PID file
+      rm -f "$PIDFILE"
+      echo "$CMDNAME (pid $pid) is not running, $PIDFILE removed"
       exit 1
     fi
   else

@@ -24,6 +24,9 @@ install:
 	@$(MKDIR_P) $(DESTDIR)$(MANDIR)/man1
 	$(INSTALL_DOC) $(MAN) $(DESTDIR)$(MANDIR)/man1
 
+check: $(PROGRAM)
+	sh tests/test.sh
+
 clean:
 	$(RM) -f $(PROGRAM) go.sum
 
