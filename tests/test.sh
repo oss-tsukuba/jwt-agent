@@ -15,12 +15,13 @@ core=$top/jwt-agent-core
 work=$(mktemp -d) || exit 2
 srv_pid=
 sleep_pid=
+reaper_pid=
 cleanup() {
   trap - 0 1 2 15
   for f in "$work"/d*/jwt-agent.pid; do
     [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null
   done
-  kill $srv_pid $sleep_pid 2>/dev/null
+  kill $srv_pid $sleep_pid $reaper_pid 2>/dev/null
   rm -rf "$work"
   exit $status
 }
@@ -217,6 +218,61 @@ echo pass | PATH=$top:$PATH "$work/bin/jwt-agent" --allow-http -t 5 -l user \
   -s "$U/good" >"$out" 2>&1
 check "start via a symbolic link" running
 "$agent" --stop >/dev/null
+
+# a terminated agent that remains as a zombie, as in a container
+# without an init process
+is_zombie() {
+  read -r stat <"/proc/$1/stat" 2>/dev/null || return 1
+  case ${stat##*) } in Z*) return 0;; *) return 1;; esac
+}
+# start the agent under a parent that never waits for it
+start_orphan() {
+  rm -f "$work/ready"
+  python3 "$top/tests/subreaper.py" "$work/ready" sh -c \
+    "echo pass | '$agent' --allow-http -t 5 -l user -s '$U/good'" \
+    >"$out" 2>&1 &
+  reaper_pid=$!
+  i=0
+  while [ ! -f "$work/ready" ]; do
+    i=$((i + 1))
+    [ $i -le 100 ] || return 1
+    kill -0 $reaper_pid 2>/dev/null || return 1
+    sleep 0.1
+  done
+}
+if [ -r /proc/self/stat ]; then
+  newdir
+  if start_orphan; then
+    old=$(pid)
+    check "start under a parent that does not wait" running
+    check "stop an agent that becomes a zombie" quiet "$agent" --stop -t 5
+    check "stopped agent remains as a zombie" is_zombie "$old"
+    check "status of a zombie agent" not running
+    check "PID file is removed after a zombie agent is stopped" \
+      not test -e "$D/jwt-agent.pid"
+    kill $reaper_pid 2>/dev/null
+
+    newdir
+    start_orphan
+    old=$(pid)
+    kill -KILL "$old"
+    sleep 0.2
+    check "killed agent remains as a zombie" is_zombie "$old"
+    check "status with the PID file of a zombie agent" not running
+    check "stop with the PID file of a zombie agent fails" \
+      not quiet "$agent" --stop -t 5
+    check "PID file of a zombie agent is removed by stop" \
+      not test -e "$D/jwt-agent.pid"
+    old=
+    check "start after a zombie agent" start good
+    check "agent is running after a zombie agent" running
+    "$agent" --stop >/dev/null
+    kill $reaper_pid 2>/dev/null
+  else
+    kill $reaper_pid 2>/dev/null
+    echo "skip: tests with a zombie agent (not supported on this system)"
+  fi
+fi
 
 if [ $nfail -eq 0 ]; then
   echo "all tests passed"
