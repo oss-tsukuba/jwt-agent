@@ -1,3 +1,14 @@
+Release note for JWT agent 1.2.1
+================================
+
+[release date to be determined]
+
+Bug fix
+* jwt-agent --stop fails, and jwt-agent --status reports that
+  jwt-agent is running, when the stopped jwt-agent remains as a
+  zombie, for example, in a container without an init process
+* make check fails in a container without an init process
+
 Release note for JWT agent 1.2.0
 ================================
 
