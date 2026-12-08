@@ -82,8 +82,20 @@ is_agent_running() {
   if [ -r "/proc/$1/comm" ]; then
     comm=
     read -r comm < "/proc/$1/comm" 2>/dev/null || :
-    [ "$comm" = "$CORE" ]
+    [ "$comm" = "$CORE" ] || return 1
   fi
+  # a terminated process remains as a zombie until its parent waits for
+  # it, and kill -0 succeeds for it.  it remains forever when the parent
+  # does not wait, for example, in a container without an init process
+  if [ -r "/proc/$1/stat" ]; then
+    stat=
+    read -r stat < "/proc/$1/stat" 2>/dev/null || :
+    # "pid (comm) state ...".  comm may include ")" or spaces
+    case ${stat##*) } in
+    Z*) return 1;;
+    esac
+  fi
+  return 0
 }
 
 if [ -z "$JWT_USER_PATH" ]; then
@@ -298,7 +310,7 @@ stop)
     read_pid
     if is_agent_running "$pid" && kill -TERM "$pid" 2>/dev/null; then
       i=0
-      while kill -0 "$pid" 2>/dev/null; do
+      while is_agent_running "$pid"; do
         i=$((i + 1))
         if [ $i -gt "$TIMEOUT" ]; then
           echo "cannot stop $CMDNAME (pid $pid), aborted"
