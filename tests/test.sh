@@ -86,6 +86,14 @@ count_requests() {
 }
 
 running() { "$agent" --status >/dev/null 2>&1; }
+# a terminated process remains as a zombie until its parent waits for
+# it, and kill -0 succeeds for it.  it remains forever in a container
+# without an init process
+is_zombie() {
+  read -r stat <"/proc/$1/stat" 2>/dev/null || return 1
+  case ${stat##*) } in Z*) return 0;; *) return 1;; esac
+}
+alive() { kill -0 "$1" 2>/dev/null && ! is_zombie "$1"; }
 pid() { cat "$D/jwt-agent.pid"; }
 
 # start, status and stop
@@ -101,7 +109,7 @@ check "status of a running agent" running
 old=$(pid)
 check "restart" start good
 check "agent is replaced" test "$old" != "$(pid)"
-check "old agent is killed" not quiet kill -0 "$old"
+check "old agent is killed" not alive "$old"
 check "copy of the old JWT is removed" not test -e "$D/token.jwt.bak"
 check "stop" quiet "$agent" --stop
 check "status of a stopped agent" not running
@@ -221,10 +229,7 @@ check "start via a symbolic link" running
 
 # a terminated agent that remains as a zombie, as in a container
 # without an init process
-is_zombie() {
-  read -r stat <"/proc/$1/stat" 2>/dev/null || return 1
-  case ${stat##*) } in Z*) return 0;; *) return 1;; esac
-}
+
 # start the agent under a parent that never waits for it
 start_orphan() {
   rm -f "$work/ready"
